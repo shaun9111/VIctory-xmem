@@ -160,6 +160,7 @@ struct Host {
     dispatch: Call,
     device: ID3D12Device,
     provider_id: u64,
+    fsr3_1: bool,
 }
 
 struct Library(windows_sys::Win32::Foundation::HMODULE);
@@ -286,6 +287,7 @@ fn load(dir: &Path) -> Result<(Host, String), String> {
     // SAFETY: the SDK's ffxQuery export, with its declared signature.
     let query = unsafe { std::mem::transmute::<*const c_void, Call>(find(c"ffxQuery")?) };
     let (provider_id, version) = select_version(query, &device)?;
+    let fsr3_1 = version.starts_with("3.1.");
     // SAFETY: the API's exports, with its signatures.
     let host = unsafe {
         Host {
@@ -297,6 +299,7 @@ fn load(dir: &Path) -> Result<(Host, String), String> {
             _library: library,
             device,
             provider_id,
+            fsr3_1,
         }
     };
     Ok((host, version))
@@ -398,6 +401,72 @@ fn host_state(state: u32) -> Option<u32> {
     })
 }
 
+/// The title requests automatic exposure for its own temporal upscaler.
+/// FSR 3.1 fallback needs that flag disabled by default on this path.
+const AUTO_EXPOSURE: u32 = 0x20;
+
+fn without_auto_exposure(fsr3_1: bool) -> bool {
+    static OFF: OnceLock<Option<bool>> = OnceLock::new();
+    let configured = *OFF.get_or_init(|| {
+        match std::env::var("VICTORY_FSR_AUTO_EXPOSURE")
+            .unwrap_or_default()
+            .trim()
+        {
+            "0" => {
+                tracing::info!("FidelityFX: the upscaler is made without its own exposure");
+                Some(true)
+            }
+            "1" => Some(false),
+            "" => None,
+            other => {
+                tracing::warn!(value = other, "VICTORY_FSR_AUTO_EXPOSURE ignored: use 0 or 1");
+                None
+            }
+        }
+    });
+    configured.unwrap_or_else(|| {
+        if fsr3_1 {
+            tracing::info!("FidelityFX 3.1: automatic exposure disabled by default");
+        }
+        fsr3_1
+    })
+}
+
+fn pre_exposure(fsr3_1: bool) -> Option<f32> {
+    #[derive(Clone, Copy)]
+    enum Setting {
+        Unset,
+        Value(f32),
+        Invalid,
+    }
+    static PRE: OnceLock<Setting> = OnceLock::new();
+    match *PRE.get_or_init(|| {
+        let set = std::env::var("VICTORY_FSR_PRE_EXPOSURE").unwrap_or_default();
+        let set = set.trim();
+        if set.is_empty() {
+            return Setting::Unset;
+        }
+        match set.parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0) {
+            Some(value) => {
+                tracing::info!(pre = value, "FidelityFX: pre-exposure set");
+                Setting::Value(value)
+            }
+            None => {
+                tracing::warn!(value = set, "VICTORY_FSR_PRE_EXPOSURE ignored: use a number above 0");
+                Setting::Invalid
+            }
+        }
+    }) {
+        Setting::Unset if fsr3_1 => {
+            static LOGGED: OnceLock<()> = OnceLock::new();
+            LOGGED.get_or_init(|| tracing::info!(pre = 0.25, "FidelityFX 3.1: default pre-exposure"));
+            Some(0.25)
+        }
+        Setting::Unset | Setting::Invalid => None,
+        Setting::Value(value) => Some(value),
+    }
+}
+
 extern "C" fn ffxCreateContext(
     context: *mut *mut c_void,
     desc: *mut Header,
@@ -421,6 +490,9 @@ extern "C" fn ffxCreateContext(
     }
     // SAFETY: an upscaler description, by its type.
     let mut upscale = Box::new(unsafe { desc.cast::<CreateUpscale>().read() });
+    if without_auto_exposure(host.fsr3_1) {
+        upscale.flags &= !AUTO_EXPOSURE;
+    }
     let mut backend = Box::new(Backend {
         header: Header {
             kind: HOST_BACKEND,
@@ -714,6 +786,9 @@ fn record_dispatch(
         unsafe { t.GetDesc() }.Format.0
     }).collect::<Vec<_>>(), "FidelityFX: first upscaling, host formats of its textures");
     dispatch.list = list.commands().as_raw();
+    if let Some(pre) = pre_exposure(host.fsr3_1) {
+        dispatch.settings[3] = pre.to_bits();
+    }
     // SAFETY: the PC dispatch on host objects. The context is live and locked.
     let code = unsafe { (host.dispatch)(context, &raw mut dispatch.header) };
     if code == OK {

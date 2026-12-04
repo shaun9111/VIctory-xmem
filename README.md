@@ -193,6 +193,7 @@ start:
 | `VICTORY_OUTPUT=1920x1080` | The size the picture is shown at |
 | `VICTORY_FULLSCREEN_RES=1920x1080` | The full-screen size, if it should differ from your screen's |
 | `VICTORY_FSR=quality` | FSR 4 upscaling: `quality`, `balanced` or `performance`. A lower setting renders fewer pixels and runs faster |
+| `VICTORY_FSR_AUTO_EXPOSURE=0`, `VICTORY_FSR_PRE_EXPOSURE=0.25` | On the FSR 3.1 fallback, automatic exposure is disabled and pre-exposure defaults to 0.25 to correct the image brightness. These defaults can be overridden; FSR 4.1 keeps the title's settings unless overridden |
 | `VICTORY_FRAME_INTERVAL_MS=33` | `33` holds the game at about 30 fps, which feels steadier. `10` lets it run as fast as it can |
 | `CONSOLE=series-s` | Run the game with the Series S profile instead of Series X |
 | `VICTORY_BVH_BUILDER=0` | Ray tracing off. The example settings have it off |
@@ -372,6 +373,8 @@ VICTORY_FRAME_INTERVAL_MS=10
 | `VICTORY_FULLSCREEN=1` | Borderless full screen |
 | `VICTORY_FULLSCREEN_RES=2560x1440` | Its size, if not the screen's |
 | `VICTORY_FSR=quality` | FSR 4 (`quality`, `balanced`, `performance`) to the `VICTORY_OUTPUT` size, after `./setup.sh fsr4` |
+| `VICTORY_FSR_AUTO_EXPOSURE=0|1` | Whether the host upscaler uses its own exposure. Unset defaults to disabled with the FSR 3.1 fallback; otherwise keeps the title's flag |
+| `VICTORY_FSR_PRE_EXPOSURE=<value>` | Pre-exposure sent to the host upscaler. Unset defaults to `0.25` with FSR 3.1; otherwise keeps the title's value. Values must be positive numbers |
 | `VICTORY_FRAME_INTERVAL_MS=33` | Frame pacing: `33` caps at about 30 fps for steadier frame times, `10` leaves the frame rate uncapped here |
 | `VICTORY_BVH_BUILDER=0` | No ray tracing |
 | `VICTORY_BVH_HARDWARE=0` | Ray tracing without the card's own node test |
